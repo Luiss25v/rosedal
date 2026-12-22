@@ -31,6 +31,18 @@ self.addEventListener('activate', (e) => {
   })())
 })
 
+/**
+ * Aísla la página para que el navegador deje usar varios núcleos: sin tarjeta gráfica, la IA depende de ellos.
+ * GitHub Pages no permite configurar estos encabezados, así que se agregan aquí.
+ */
+function aislar(pedido, r) {
+  if (!['document', 'worker'].includes(pedido.destination) || r.type === 'opaqueredirect' || !r.status) return r
+  const headers = new Headers(r.headers)
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin')
+  headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
+  return new Response(r.body, { status: r.status, statusText: r.statusText, headers })
+}
+
 /** Guarda una respuesta recién bajada. La ficha y su modelo se cambian juntos: si la señal se corta a medias, sigue sirviendo el par anterior. */
 async function guardar(cache, pedido, r) {
   const { pathname } = new URL(pedido.url)
@@ -52,7 +64,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin || e.request.headers.has('range')) return
   // Los archivos con huella en el nombre nunca cambian: primero la copia. Lo demás: primero la red.
   const fijo = url.pathname.includes('/assets/') || url.pathname.endsWith('.onnx')
-  e.respondWith((async () => {
+  const responder = async () => {
     const cache = await caches.open(CACHE)
     const copia = await cache.match(e.request, IGUAL)
     if (fijo && copia) return copia
@@ -69,6 +81,7 @@ self.addEventListener('fetch', (e) => {
       }
       throw error
     }
-  })())
+  }
+  e.respondWith(responder().then((r) => aislar(e.request, r)))
 })
-// 39f2956ef0f7
+// 15f0496ecd60
