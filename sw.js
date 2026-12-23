@@ -8,25 +8,25 @@ const leerLista = async () => (await fetch('archivos.json', { cache: 'no-cache' 
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
-    const { app, motor } = await leerLista()
+    const { app, motor, modelo } = await leerLista()
     const cache = await caches.open(CACHE)
-    await cache.addAll(['./', 'app.webmanifest', 'icono.svg', 'archivos.json', ...app])
-    // Quien ya guardó la IA necesita también el motor de la versión nueva.
     const guardados = (await cache.keys()).map((k) => k.url)
-    if (guardados.some((u) => u.endsWith('.wasm'))) {
-      for (const m of motor) if (!guardados.includes(completa(m))) await cache.add(m)
-    }
-    await self.skipWaiting()
+    // Quien ya tenía la IA guardada recibe la nueva junto con la app: si no, se quedaría sin IA dentro del invernadero.
+    const de16 = (u) => u.includes('/rosas-16-')
+    const nuevos = modelo.filter((f) => guardados.some((u) => u.endsWith('.onnx') && de16(u) === de16(f)))
+    for (const f of nuevos.length ? [...motor, ...nuevos] : []) if (!guardados.includes(completa(f))) await cache.add(f)
+    // La página entra al final y todo junto: si la señal se corta antes, la versión anterior sigue completa.
+    await cache.addAll(['./', 'app.webmanifest', 'icono.svg', 'archivos.json', ...app].map((f) => new Request(f, { cache: 'no-cache' })))
   })())
 })
+// La versión nueva toma el control cuando ya no queda ninguna ventana con la anterior: ninguna pierde sus piezas a medio uso.
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     for (const c of await caches.keys()) if (c.startsWith('rosedal-') && c !== CACHE) await caches.delete(c)
-    // Quita las piezas de versiones anteriores. El modelo se queda: se reemplaza solo cuando baja uno nuevo.
     const cache = await caches.open(CACHE)
-    const { app, motor } = await (await cache.match('archivos.json', IGUAL)).json()
-    const vigentes = new Set([...app, ...motor].map(completa))
-    for (const k of await cache.keys()) if (k.url.includes('/assets/') && !vigentes.has(k.url)) await cache.delete(k)
+    const { app, motor, modelo } = await (await cache.match('archivos.json', IGUAL)).json()
+    const vigentes = new Set([...app, ...motor, ...modelo].map(completa))
+    for (const k of await cache.keys()) if (/\/(assets|modelo)\//.test(k.url) && !vigentes.has(k.url)) await cache.delete(k)
     await self.clients.claim()
   })())
 })
@@ -43,22 +43,6 @@ function aislar(pedido, r) {
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers })
 }
 
-/** Guarda una respuesta recién bajada. La ficha y su modelo se cambian juntos: si la señal se corta a medias, sigue sirviendo el par anterior. */
-async function guardar(cache, pedido, r) {
-  const { pathname } = new URL(pedido.url)
-  if (pathname.endsWith('/modelo/ficha.json')) {
-    const { archivo, archivo16 } = await r.clone().json()
-    const hay = await Promise.all([archivo, archivo16].map((a) => cache.match(new URL(a, pedido.url), IGUAL)))
-    if (!hay.some(Boolean)) return
-  }
-  await cache.put(pedido, r)
-  if (pathname.endsWith('.onnx')) {
-    await cache.add(new Request(new URL('ficha.json', pedido.url), { cache: 'no-cache' }))
-    // Una versión nueva de la IA reemplaza a la anterior: cada una pesa cerca de 30 MB.
-    for (const k of await cache.keys()) if (k.url.endsWith('.onnx') && k.url !== pedido.url) await cache.delete(k)
-  }
-}
-
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin || e.request.headers.has('range')) return
@@ -71,7 +55,8 @@ self.addEventListener('fetch', (e) => {
     try {
       const r = await fetch(e.request)
       // La copia se guarda aparte: la descarga se ve avanzar y un fallo al guardar no impide usar la app.
-      if (r.status === 200) e.waitUntil(guardar(cache, e.request, r.clone()).catch(() => {}))
+      // La página no se guarda aquí sino al instalar, junto con todas sus piezas.
+      if (r.status === 200 && e.request.mode !== 'navigate') e.waitUntil(cache.put(e.request, r.clone()).catch(() => {}))
       return r
     } catch (error) {
       if (copia) return copia
@@ -84,4 +69,4 @@ self.addEventListener('fetch', (e) => {
   }
   e.respondWith(responder().then((r) => aislar(e.request, r)))
 })
-// 15f0496ecd60
+// 39bc3150e0af
